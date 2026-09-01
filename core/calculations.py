@@ -206,6 +206,14 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
         Dc2 = to_float(p.get('Dc2', 0))
         Dm1 = to_float(p.get('Dm1', 0))
         Dm2 = to_float(p.get('Dm2', 0))
+        # Конусы вала и оси: больший диаметр, меньший и длина вдоль оси.
+        # Меньший диаметр 0 — конус, сведенный в точку (рабочий конус центра).
+        Dk1 = to_float(p.get('Dk1', 0))
+        dk1 = to_float(p.get('dk1', 0))
+        lk1 = to_float(p.get('lk1', 0))
+        Dk2 = to_float(p.get('Dk2', 0))
+        dk2 = to_float(p.get('dk2', 0))
+        lk2 = to_float(p.get('lk2', 0))
     except Exception:
         return {"time_sec": 0.0, "machine": None, "rpm": 0}
 
@@ -350,6 +358,27 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
             return 0
         passes_t = max(2, math.ceil(radial_depth / siem))
         return (abs(length) * passes_t) / speed
+
+    def get_cone_time(d_big, d_small, length):
+        """Точение конуса: резец идет по образующей, пока деталь вращается.
+
+        Конус задается как на чертеже — больший диаметр, меньший и длина вдоль
+        оси. Точится он с уже обточенного цилиндра диаметром d_big, поэтому
+        снимать надо от нуля у большего конца до (d_big - d_small)/2 у меньшего;
+        число проходов считаем по максимальной глубине, как и на ступенях.
+
+        Меньший диаметр 0 допустим: так задается конус, сведенный в точку
+        (рабочий конус центра). Обороты берем по среднему диаметру конуса.
+        """
+        if length <= 0 or d_big <= 0 or d_big <= d_small:
+            return 0
+        depth = (d_big - d_small) / 2.0
+        generatrix = math.sqrt(depth ** 2 + length ** 2)
+        speed = feed_turn * get_rpm_for_diam((d_big + d_small) / 2.0)
+        if speed <= 0:
+            return 0
+        passes_c = max(2, math.ceil(depth / siem_long))
+        return (generatrix * passes_c) / speed
 
     def chamfer_feed_rate(diameter):
         """Минутная подача на фаске, мм/мин.
@@ -697,11 +726,13 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
         t_turn_Dc = get_turning_time(D, Dc, c)
         t_turn_Da = get_turning_time(Dc, Da, a)
         t_face = get_facing_time(D1, D2, delta_S)
-        total_min = t_turn_out + t_turn_Dc + t_turn_Da + t_face
+        t_cone1 = get_cone_time(Dk1, dk1, lk1)
+        total_min = t_turn_out + t_turn_Dc + t_turn_Da + t_face + t_cone1
         components += [
             ("Наружное точение (D1→D)", t_turn_out),
             ("Проточка D→Dc", t_turn_Dc),
             ("Проточка канавы Dc→Da", t_turn_Da),
+            ("Конус (Dk1→dk1)", t_cone1),
             ("Торцовка", t_face),
         ]
 
@@ -711,12 +742,15 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
         t_turn_Dm = get_turning_time(Dc, Dm, m)
         t_turn_Da = get_turning_time(Dm, Da, a)
         t_face = get_facing_time(D1, D2, delta_S)
-        total_min = t_turn_out + t_turn_Dc + t_turn_Dm + t_turn_Da + t_face
+        t_cone1 = get_cone_time(Dk1, dk1, lk1)
+        total_min = (t_turn_out + t_turn_Dc + t_turn_Dm + t_turn_Da + t_face +
+                     t_cone1)
         components += [
             ("Наружное точение (D1→D)", t_turn_out),
             ("Проточка D→Dc", t_turn_Dc),
             ("Проточка Dc→Dm", t_turn_Dm),
             ("Проточка канавы Dm→Da", t_turn_Da),
+            ("Конус (Dk1→dk1)", t_cone1),
             ("Торцовка", t_face),
         ]
 
@@ -733,13 +767,18 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
         # вместо 210 и торцовку в 21 раз дешевле, чем у оси и корпуса той же
         # геометрии. Из трех изделий ОТПиР так считалось только у вала.
         t_face = get_facing_time(D1, 0, delta_S)
-        total_min = t_turn_out + t_turn_Dc1 + t_turn_Dm1 + t_turn_Dc2 + t_turn_Dm2 + t_turn_Da + t_face
+        t_cone1 = get_cone_time(Dk1, dk1, lk1)
+        t_cone2 = get_cone_time(Dk2, dk2, lk2)
+        total_min = (t_turn_out + t_turn_Dc1 + t_turn_Dm1 + t_turn_Dc2 +
+                     t_turn_Dm2 + t_turn_Da + t_face + t_cone1 + t_cone2)
         components += [
             ("Наружное точение (D1→Dt)", t_turn_out),
             ("Проточка Dt→Dc1", t_turn_Dc1),
             ("Проточка Dc1→Dm1", t_turn_Dm1),
             ("Проточка Dt→Dc2", t_turn_Dc2),
             ("Проточка Dc2→Dm2", t_turn_Dm2),
+            ("Конус 1 (Dk1→dk1)", t_cone1),
+            ("Конус 2 (Dk2→dk2)", t_cone2),
             ("Проточка канавы Dm1→Da", t_turn_Da),
             ("Торцовка", t_face),
         ]

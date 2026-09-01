@@ -38,6 +38,11 @@ class axle(tk.Frame):
         self.ent_Da = self.add_entry(left_frame, "Диаметр дна канавы Da (мм):")
         self.ent_a = self.add_entry(left_frame, "Ширина канавы a (мм):")
 
+        self.add_label(left_frame, "--- КОНУС ---", bold=True)
+        self.ent_Dk1 = self.add_entry(left_frame, "Конус: больший Ø Dk1 (мм):")
+        self.ent_dk1 = self.add_entry(left_frame, "Конус: меньший Ø dk1 (мм):")
+        self.ent_lk1 = self.add_entry(left_frame, "Конус: длина lk1 (мм):")
+
         self.add_label(left_frame, "--- ПАРАМЕТРЫ ЗАГОТОВКИ ---", bold=True)
         self.ent_D1 = self.add_entry(left_frame, "Внешний диаметр заготовки D1 (мм):")
         self.ent_S = self.add_entry(left_frame, "Толщина листа S (мм):")
@@ -164,6 +169,9 @@ class axle(tk.Frame):
                 "m": float(self.ent_m.get() or 0),
                 "Da": float(self.ent_Da.get() or 0),
                 "a": float(self.ent_a.get() or 0),
+                "Dk1": float(self.ent_Dk1.get() or 0),
+                "dk1": float(self.ent_dk1.get() or 0),
+                "lk1": float(self.ent_lk1.get() or 0),
                 "D1": float(self.ent_D1.get() or 0),
                 "S": float(self.ent_S.get() or 0),
             }
