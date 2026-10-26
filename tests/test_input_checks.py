@@ -78,8 +78,11 @@ check("компенсатор с K больше t проходит",
       v(dict(D=500, d=300, t=20, S=26, Dm1=380, dm2=340, K=30, E=8), "compensator") is None)
 
 print("3. Проверка ввода не меняет сам расчет")
+# Ветка beta-interpolation: коэффициент вспомогательных работ интерполируется,
+# поэтому норма отличается от main/beta (там 1726.55 сек — ступенькой). Этот
+# фланец попадает в аномальную ячейку 0.91 (D1 400-499, S 29-38), отсюда рост.
 before = calc.calculate_lathe_time("welding_flange", dict(FLANGE))["time_sec"]
-check("фланец ЦХ273.32.30.003 по-прежнему 1726.55 сек", abs(before - 1726.55) < 0.01, f"{before:.2f}")
+check("фланец ЦХ273.32.30.003 по-прежнему 2488.98 сек", abs(before - 2488.98) < 0.01, f"{before:.2f}")
 
 print("4. Пояснение вместо нуля")
 
@@ -96,7 +99,7 @@ pres._process_turning_calculation("shell", dict(D=351, d=183, t=13, S=13, D1=351
 check("заготовка равна детали — пояснение, а не 0.00 сек",
       Screen.text.startswith("ВНИМАНИЕ") and "0.00" not in Screen.text, Screen.text)
 pres._process_turning_calculation("welding_flange", dict(FLANGE))
-check("обычная деталь по-прежнему считается", "ВРЕМЯ ИТОГО: 1726.55" in Screen.text, Screen.text[:80])
+check("обычная деталь по-прежнему считается", "ВРЕМЯ ИТОГО: 2488.98" in Screen.text, Screen.text[:80])
 
 print("5. Запятая в поле ввода")
 root = tk.Tk()

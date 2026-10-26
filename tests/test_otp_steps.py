@@ -75,10 +75,12 @@ same("ось 2: Da без Dm точится от Dc", "axle2",
      dict(AXLE, Dc=145, c=100, Dm=140, m=20))
 
 print("3. Полностью заполненные детали считаются как раньше")
+# Ветка beta-interpolation: коэффициент вспомогательных работ интерполируется,
+# поэтому значения отличаются от main/beta (там 4421.74 и 1829.95 сек).
 full = sec("shaft", dict(SHAFT, Dc1=190, c1=100, Dm1=185, m1=50, Da=180, a=10))
-check("вал с полной цепочкой — 4421.74 сек", abs(full - 4421.74) < 0.01, f"{full:.2f}")
+check("вал с полной цепочкой — 4411.00 сек", abs(full - 4411.00) < 0.01, f"{full:.2f}")
 full = sec("axle", dict(AXLE, Dc=145, c=100, Da=140, a=20))
-check("ось Dc + Da — 1829.95 сек", abs(full - 1829.95) < 0.01, f"{full:.2f}")
+check("ось Dc + Da — 1790.05 сек", abs(full - 1790.05) < 0.01, f"{full:.2f}")
 
 print(f"\nИтого: пройдено {passed}, провалено {failed}")
 sys.exit(1 if failed else 0)
