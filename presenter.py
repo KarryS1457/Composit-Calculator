@@ -12,6 +12,7 @@ from ui.menu import MainMenu
 from ui.tab_lathe import TabLathe
 from ui.tab_lathe_otp import TabLatheOtp
 from ui.tab_norms import TabNorms
+from ui.tab_plasma import TabPlasma
 from ui.tab_weld import TabWeld
 from ui.whatsnew import WhatsNew
 
@@ -26,13 +27,41 @@ class AppPresenter:
         self.current_screen = None
 
         # 1. Регистрируем валидацию и сохраняем её в self.vcmd
-        self.vcmd = (self.view.register(self.model.validate_numeric), '%P')
+        # (%P — текст поля после правки, %W — само поле, %d — 1 при вставке,
+        # %i — куда вставляют, %S — что вставляют)
+        self.vcmd = (self.view.register(self._validate_entry),
+                     '%P', '%W', '%d', '%i', '%S')
        
         # Передаем её во View
         self.view.set_vcmd(self.vcmd)
 
         # 2. Подписываемся на глобальные клавиши
         self.view.bind_all("<Key>", self._handle_keypress)
+
+    def _validate_entry(self, proposed, widget_name, action, index, inserted):
+        """Проверка ввода в числовые поля всех экранов.
+
+        Запятую принимаем как десятичный разделитель и сразу меняем на точку.
+        Раньше поле ее просто не пропускало, и "2,5" молча превращалось в
+        "25": запятая отбрасывалась, а следующая цифра вставала вплотную. При
+        русской раскладке точка на цифровом блоке клавиатуры печатает именно
+        запятую, так что ошибка в десять раз была делом одного нажатия.
+
+        Менять текст поля прямо внутри проверки нельзя (Tk после этого
+        отключает проверку у поля), поэтому запятую отклоняем, а точку
+        вставляем на то же место сразу после — эта вставка проходит проверку
+        обычным порядком."""
+        if action == "1" and "," in inserted:
+            self.view.after_idle(self._insert_later, widget_name, index,
+                                 inserted.replace(",", "."))
+            return False
+        return self.model.validate_numeric(proposed)
+
+    def _insert_later(self, widget_name, index, text):
+        try:
+            self.view.nametowidget(widget_name).insert(int(index), text)
+        except (KeyError, ValueError, tk.TclError):
+            pass  # поле уже закрыто (ушли с экрана) — вставлять некуда
 
     def start(self):
         """Запуск приложения"""
@@ -137,6 +166,12 @@ class AppPresenter:
         self.current_screen = TabWeld(self.view.container, self)
         self.current_screen.pack(fill="both", expand=True)
 
+    def show_plasma_tab(self):
+        """Переход к расчету плазменной резки"""
+        self.view.clear_screen()
+        self.current_screen = TabPlasma(self.view.container, self)
+        self.current_screen.pack(fill="both", expand=True)
+
     def show_lathe_menu(self):
         """Открывает список изделий для токарки"""
         self.view.clear_screen()
@@ -209,6 +244,78 @@ class AppPresenter:
         except Exception as e:
             self.view.show_error(f"Сбой расчета: {e}")
 
+    @staticmethod
+    def _validate_plasma(p):
+        """Текст ошибки ввода для плазмы или None."""
+        D, d, n = p["D"], p["d"], p["n"]
+        holes, hole_d = p["holes"], p["hole_d"]
+        missing = AppPresenter._missing_fields(
+            lambda k: p.get(k, 0), [("D", "Внешний диаметр D"),
+                                    ("S", "Толщина листа S")])
+        if missing:
+            return missing
+        if d >= D:
+            return ("ОШИБКА: Внутренний диаметр d не может быть больше\n"
+                    "или равен внешнему диаметру D.")
+        if n < 1 or n != int(n):
+            return "ОШИБКА: Число сегментов — целое число от 1."
+        if holes != int(holes):
+            return "ОШИБКА: Количество отверстий — целое число."
+        if holes > 0 and hole_d <= 0:
+            return ("ОШИБКА: Задано количество отверстий, но не задан их диаметр.\n"
+                    "Заполните оба поля или очистите оба.")
+        if hole_d > 0 and holes <= 0:
+            return ("ОШИБКА: Задан диаметр отверстия, но не задано их количество.\n"
+                    "Заполните оба поля или очистите оба.")
+        # Отверстие шире стенки кольца — почти всегда лишняя цифра
+        if hole_d > 0 and hole_d >= (D - d) / 2:
+            return (f"ОШИБКА: Диаметр отверстия ({hole_d:g} мм) не помещается\n"
+                    f"в стенку кольца ({(D - d) / 2:g} мм).")
+        return None
+
+    def handle_plasma_calculation(self, raw_data):
+        """Метод, который вызывает TabPlasma при нажатии 'РАССЧИТАТЬ'"""
+        try:
+            error = self._validate_plasma(raw_data)
+            if error:
+                self.current_screen.show_results(error)
+                return
+
+            r = calc.calculate_plasma(raw_data["D"], raw_data["d"], raw_data["S"],
+                                      raw_data["n"], raw_data["holes"],
+                                      raw_data["hole_d"])
+            line = "-" * 40
+            res_text = (
+                f"ЦЕЛЬНОЕ КОЛЬЦО\n"
+                f"Длина контура: {r['whole']:.2f} мм\n"
+            )
+            if r["holes_len"]:
+                res_text += f"С отверстиями: {r['whole_total']:.2f} мм\n"
+            res_text += f"Масса кольца: {r['mass']:.2f} кг\n"
+            if r["segments"] > 1:
+                res_text += (
+                    f"{line}\n"
+                    f"ИЗ {r['segments']} СЕГМЕНТОВ (припуск плазмы {r['allowance']:g} мм)\n"
+                    f"Боковая сторона: {r['side']:.2f} мм\n"
+                    f"Периметр сегмента: {r['seg_perimeter']:.2f} мм\n"
+                )
+                if r["holes_len"]:
+                    res_text += f"С отверстиями: {r['seg_total']:.2f} мм\n"
+                res_text += (
+                    f"Масса сегмента: {r['seg_mass']:.2f} кг\n"
+                    f"Длина сварочного шва: {r['weld_len']:.2f} мм\n"
+                )
+            res_text += (
+                f"{line}\n"
+                f"ИТОГО РЕЗА НА ИЗДЕЛИЕ: {r['part_total']:.2f} мм"
+            )
+            self.current_screen.show_results(res_text)
+
+            calc_log.log_calc("ПЛАЗМА", "Кольцо/фланец из листа",
+                              raw_data, res_text, steps=r["steps"])
+        except Exception as e:
+            self.view.show_error(f"Сбой расчета: {e}")
+
     def _format_time(self, seconds):
         """Вспомогательный метод для форматирования секунд в минуты и секунды"""
         minutes_float = seconds / 60
@@ -264,8 +371,11 @@ class AppPresenter:
         outer_key, outer_name = shape["outer"]
         outer, D1, t, S = f(outer_key), f('D1'), f('t'), f('S')
 
-        if outer <= 0:
-            return f"ОШИБКА: Не задан «{outer_name}»."
+        missing = self._missing_fields(f, [(outer_key, outer_name),
+                                           ("t", "Толщина детали t"),
+                                           ("S", "Толщина листа S")])
+        if missing:
+            return missing
         if D1 > 0 and outer > D1:
             return (f"ОШИБКА: «{outer_name}» не может быть больше внешнего "
                     f"диаметра заготовки (D1).")
@@ -286,6 +396,12 @@ class AppPresenter:
                         f"Заполните оба поля или очистите оба.")
             if dv > 0 and dv > outer:
                 return (f"ОШИБКА: «{d_name}» не может быть больше «{outer_name}».")
+            # Длина участка больше самой детали — опечатка (лишняя цифра).
+            # У корпуса подшипника она к тому же давала отрицательную длину
+            # второй расточки (t - c), которая считалась по модулю.
+            if lv > t:
+                return (f"ОШИБКА: «{l_name}» ({lv:g} мм) не может быть\n"
+                        f"больше толщины детали t ({t:g} мм).")
 
         # Конус задается тройкой: больший диаметр, меньший, длина. Проверяем
         # так же, как пары, но с оглядкой на то, что меньший диаметр 0 —
@@ -303,6 +419,9 @@ class AppPresenter:
             if Dv > outer:
                 return (f"ОШИБКА: больший диаметр «{имя}» ({Dv:g} мм) не может "
                         f"быть больше «{outer_name}» ({outer:g} мм).")
+            if lv > t:
+                return (f"ОШИБКА: длина «{имя}» ({lv:g} мм) не может быть\n"
+                        f"больше толщины детали t ({t:g} мм).")
 
         for chain in shape["chains"]:
             prev_val, prev_name = None, None
@@ -316,6 +435,47 @@ class AppPresenter:
                 prev_val, prev_name = val, name
         return None
 
+    @staticmethod
+    def _missing_fields(f, required):
+        """Текст ошибки про незаполненные обязательные поля или None.
+
+        Без них расчет не останавливался, а выдавал правдоподобное число:
+        с пустой толщиной листа S торцовка уходила в минус, наружное точение
+        обнулялось, и фланец считался за 106 сек вместо ~1900. На пустом
+        экране выходило "0.00 сек". По журналам так было 13 раз."""
+        missing = [name for key, name in required if f(key) <= 0]
+        if not missing:
+            return None
+        if len(missing) == 1:
+            return f"ОШИБКА: Не заполнено поле «{missing[0]}»."
+        return "ОШИБКА: Не заполнены поля:\n" + "\n".join(f"  - {m}" for m in missing)
+
+    # Размеры табличных изделий, которые не могут выходить за пределы детали:
+    # диаметры — за внешний диаметр D, размеры вдоль оси — за габарит t.
+    # Такое значение — почти всегда лишняя цифра, и раньше оно проходило:
+    # проточка Ø9000 у фланца Ø900 давала 15.5 часа, глубина a=60 при t=20 —
+    # норму в 4.7 раза выше, а b больше t молча выбрасывала вторую проточку.
+    # Здесь только размеры с однозначным смыслом на всех экранах; радиальные
+    # глубины канавок (K, E, P) не трогаем — они могут быть больше t.
+    _TABLE_DIAMETERS = [
+        ("DM", "Диаметр проточки DM"),
+        ("Dw", "Диаметр 2-й проточки Dw"),
+        ("DW", "Диаметр проточки DW"),
+        ("Dm1", "Внешний диаметр канавки Dм1"),
+        ("dm2", "Внутренний диаметр канавки dм2"),
+        ("Dk", "Диаметр канавы Dk"),
+        ("Dc", "Внешний диаметр 2 Dc"),
+        ("M", "Диаметр резьбы M"),
+    ]
+    _TABLE_LENGTHS = [
+        ("a", "Глубина проточки a"),
+        ("b", "Глубина 2-й проточки b"),
+        ("c", "Высота проточки c"),
+        ("L", "Длина резьбы L"),
+        ("X", "Ширина канавы X"),
+        ("Y", "Начало канавы Y"),
+    ]
+
     def _validate_geometry(self, raw_data, item_type=None):
         """Проверка, что геометрия детали не превышает параметры заготовки."""
         def f(key):
@@ -326,6 +486,12 @@ class AppPresenter:
 
         if item_type in self._OTP_SHAPES:
             return self._validate_otp(item_type, f)
+
+        missing = self._missing_fields(f, [("D", "Внешний диаметр D"),
+                                           ("t", "Габарит детали t"),
+                                           ("S", "Толщина листа S")])
+        if missing:
+            return missing
 
         D, d, t = f('D'), f('d'), f('t')
         D1, D2, S = f('D1'), f('D2'), f('S')
@@ -361,6 +527,15 @@ class AppPresenter:
             if Dw > 0 and Dw < d:
                 return ("ОШИБКА: Диаметр 2-й проточки (Dw) не может быть меньше "
                         "внутреннего диаметра детали (d).")
+
+        for key, name in self._TABLE_DIAMETERS:
+            if f(key) > D:
+                return (f"ОШИБКА: «{name}» ({f(key):g} мм) не может быть\n"
+                        f"больше внешнего диаметра детали D ({D:g} мм).")
+        for key, name in self._TABLE_LENGTHS:
+            if f(key) > t:
+                return (f"ОШИБКА: «{name}» ({f(key):g} мм) не может быть\n"
+                        f"больше габарита детали t ({t:g} мм).")
         return None
 
     # Человекочитаемые названия изделий для журнала расчетов
@@ -397,6 +572,18 @@ class AppPresenter:
         if not main_res.get('machine'):
             self.current_screen.show_results("ОШИБКА: Станок не найден.\n"
                                              "Проверьте внешний диаметр детали D.")
+            return
+
+        # Голый ноль нормой не показываем. При заполненных размерах он значит,
+        # что обрабатывать нечего (в журналах есть обечайки с заготовкой,
+        # заданной ровно по детали), либо что расчет отсек заведомо неверный
+        # итог. В обоих случаях человеку нужно объяснение, а не "0.00 сек".
+        if main_res['time_sec'] + main_res.get('thread_sec', 0) <= 0:
+            self.current_screen.show_results(
+                "ВНИМАНИЕ: Расчет дал нулевое время.\n"
+                "При этих размерах обрабатывать нечего: обычно это значит,\n"
+                "что заготовка задана равной детали (D1 = D, S = t).\n"
+                "Если это не так, проверьте введенные размеры.")
             return
 
         thread_sec = main_res.get('thread_sec', 0)

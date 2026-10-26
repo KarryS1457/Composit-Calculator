@@ -63,7 +63,7 @@ IS_BETA = _is_beta_build()
 # Поэтому 1.2.x раздается обычным порядком, через version.json: версия 1.2.2
 # выложена в сетевую папку 01.09.2026. Бета-сборка (beta.spec) остается
 # отдельным каналом для проверки правок до выпуска.
-VERSION = "1.2.3-beta1" if IS_BETA else "1.2.3"
+VERSION = "1.2.4-beta1" if IS_BETA else "1.2.4"
 UPDATE_DIR = r"\\storage\ФАЙЛООБМЕННИК\Сасин\updates"
 VERSION_FILE = "version.json"
 
@@ -97,7 +97,11 @@ def check_for_update():
     версия новее текущей, иначе None. Папка недоступна (нет сети, нет прав)
     — ошибки глотаются, программа просто работает без проверки."""
     try:
-        with open(os.path.join(UPDATE_DIR, VERSION_FILE), encoding="utf-8") as f:
+        # utf-8-sig читает файл и с BOM, и без него. Блокнот и PowerShell
+        # (Out-File -Encoding utf8) сохраняют version.json с BOM, а обычный
+        # "utf-8" на нем падал, ошибка глоталась ниже, и обновление молча
+        # не предлагалось никому — так было 27.08.2026.
+        with open(os.path.join(UPDATE_DIR, VERSION_FILE), encoding="utf-8-sig") as f:
             info = json.load(f)
         remote = str(info.get("version", ""))
         if _parse_version(remote) <= _parse_version(VERSION):

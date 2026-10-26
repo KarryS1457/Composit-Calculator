@@ -100,6 +100,84 @@ def get_AWC_coeff(target_d, target_s):
 
     return float(data.AWC_DATA[row_key][col_idx])
 
+def plasma_allowance(S):
+    """Припуск плазмы на сторону сегмента по толщине листа S (VLOOKUP со
+    ступенькой, как в "Считай": наибольшая толщина "от", не больше S)."""
+    allowance = 0.0
+    for thr in sorted(data.PLASMA_ALLOWANCE):
+        if S >= thr:
+            allowance = float(data.PLASMA_ALLOWANCE[thr])
+        else:
+            break
+    return allowance
+
+
+def calculate_plasma(D, d, S, segments=1, holes=0, hole_d=0.0):
+    """Длина контура плазменной резки кольца (фланца) из листа.
+
+    Повторяет раздел "Плазма" файла "Считай" (лист "Считай", строки 14-49):
+      - цельное кольцо: резка по наружному и внутреннему диаметру, π(D+d);
+      - сегмент: дуги π(D+d)/n и две боковые стороны. Боковая сторона —
+        ширина кольца (D-d)/2 плюс припуск плазмы по толщине листа;
+      - отверстия: π·Ø на каждое.
+
+    Отличие от таблицы: в ней на один сегмент ложится "количество отверстий
+    / 4" при ЛЮБОМ числе сегментов (четверка вписана в формулу). У кольца из
+    2 или 6 сегментов это неверно, поэтому здесь отверстия делятся на число
+    сегментов. Длина окружности считается через π, а не 3.14, как в таблице
+    (разница 0.05%).
+
+    Размеры в мм, масса в кг.
+    """
+    n = max(1, int(segments))
+    allowance = plasma_allowance(S)
+
+    whole = math.pi * (D + d)
+    holes_len = math.pi * hole_d * holes if holes > 0 and hole_d > 0 else 0.0
+    mass = data.STEEL_DENSITY * S * math.pi * (D ** 2 - d ** 2) / 4000
+
+    side = (D - d) / 2 + allowance
+    seg_perimeter = whole / n + side * 2
+    seg_holes = holes_len / n
+    seg_total = seg_perimeter + seg_holes
+    # Если кольцо режется сегментами, на изделие уходит n контуров сегментов
+    part_total = (seg_total * n) if n > 1 else (whole + holes_len)
+    weld_len = side * n if n > 1 else 0.0
+
+    steps = [
+        f"Цельное кольцо: π × ({D:g} + {d:g}) = {whole:.2f} мм",
+    ]
+    if holes_len:
+        steps.append(f"Отверстия: π × Ø{hole_d:g} × {holes:g} шт = {holes_len:.2f} мм")
+    steps.append(f"Масса кольца: {data.STEEL_DENSITY:g} × S{S:g} × π(D²-d²)/4000 = {mass:.2f} кг")
+    if n > 1:
+        steps += [
+            f"Припуск плазмы по S={S:g} мм: {allowance:g} мм",
+            f"Боковая сторона сегмента: ({D:g} - {d:g}) / 2 + {allowance:g} = {side:.2f} мм",
+            f"Периметр сегмента: {whole:.2f} / {n} + 2 × {side:.2f} = {seg_perimeter:.2f} мм",
+        ]
+        if seg_holes:
+            steps.append(f"Отверстия на сегмент: {holes_len:.2f} / {n} = {seg_holes:.2f} мм")
+        steps.append(f"Сварочный шов: {side:.2f} × {n} = {weld_len:.2f} мм")
+    steps.append(f"ИТОГО длина реза на изделие: {part_total:.2f} мм")
+
+    return {
+        "segments": n,
+        "allowance": allowance,
+        "whole": whole,
+        "holes_len": holes_len,
+        "whole_total": whole + holes_len,
+        "mass": mass,
+        "side": side,
+        "seg_perimeter": seg_perimeter,
+        "seg_total": seg_total,
+        "seg_mass": mass / n,
+        "weld_len": weld_len,
+        "part_total": part_total,
+        "steps": steps,
+    }
+
+
 def calculate_weld_logic(gost, s, l_mm, m, k_lp, k_pos, k_posture, weld_data, chamfer_data):
     weld_info = weld_data.get(gost)
     if not weld_info or not weld_info[0] or not weld_info[1]:
@@ -467,6 +545,18 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
 
         return total_time
 
+    def prev_diam(*diams):
+        """Диаметр, с которого начинается ступень вала или оси: первый
+        заданный из списка (ближайшая предыдущая ступень, затем следующие
+        выше по цепочке, вплоть до наружного диаметра).
+
+        Ступени точатся одна из другой. Если промежуточная ступень не задана
+        (поле пустое), следующая начинается с последнего заданного диаметра.
+        Раньше она бралась прямо с соседнего поля, то есть от Ø0: проточка
+        Dm1=185 у вала Ø200 без Dc1 считалась как съем всего прутка до Ø185,
+        и норма выходила почти вдвое выше (7892 сек вместо 4083)."""
+        return next((dv for dv in diams if dv > 0), 0.0)
+
     total_min = 0.0
     thread_min = 0.0  # резьба считается отдельно (Excel E3), без коэфф. всп. работ
     # Пошаговая разбивка: список (описание, время_в_минутах). Заполняется
@@ -724,7 +814,7 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
     elif item_type == "axle":
         t_turn_out = get_turning_time(D1, D, t)
         t_turn_Dc = get_turning_time(D, Dc, c)
-        t_turn_Da = get_turning_time(Dc, Da, a)
+        t_turn_Da = get_turning_time(prev_diam(Dc, D), Da, a)
         t_face = get_facing_time(D1, D2, delta_S)
         t_cone1 = get_cone_time(Dk1, dk1, lk1)
         total_min = t_turn_out + t_turn_Dc + t_turn_Da + t_face + t_cone1
@@ -739,8 +829,8 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
     elif item_type == "axle2":
         t_turn_out = get_turning_time(D1, D, t)
         t_turn_Dc = get_turning_time(D, Dc, c)
-        t_turn_Dm = get_turning_time(Dc, Dm, m)
-        t_turn_Da = get_turning_time(Dm, Da, a)
+        t_turn_Dm = get_turning_time(prev_diam(Dc, D), Dm, m)
+        t_turn_Da = get_turning_time(prev_diam(Dm, Dc, D), Da, a)
         t_face = get_facing_time(D1, D2, delta_S)
         t_cone1 = get_cone_time(Dk1, dk1, lk1)
         total_min = (t_turn_out + t_turn_Dc + t_turn_Dm + t_turn_Da + t_face +
@@ -757,10 +847,10 @@ def calculate_lathe_time(item_type, p, m_info=None, force_machine=None):
     elif item_type == "shaft":
         t_turn_out = get_turning_time(D1, Dt, t)
         t_turn_Dc1 = get_turning_time(Dt, Dc1, c1)
-        t_turn_Dm1 = get_turning_time(Dc1, Dm1, m1)
+        t_turn_Dm1 = get_turning_time(prev_diam(Dc1, Dt), Dm1, m1)
         t_turn_Dc2 = get_turning_time(Dt, Dc2, c2)
-        t_turn_Dm2 = get_turning_time(Dc2, Dm2, m2)
-        t_turn_Da = get_turning_time(Dm1, Da, a)
+        t_turn_Dm2 = get_turning_time(prev_diam(Dc2, Dt), Dm2, m2)
+        t_turn_Da = get_turning_time(prev_diam(Dm1, Dc1, Dt), Da, a)
         # Торцуется весь торец, а не кольцо между заготовкой и деталью.
         # Раньше здесь стояло get_facing_time(D1, Dt, ...), то есть путь резца
         # считался как D1-Dt: на детали Ø200 из заготовки Ø210 это давало 10 мм

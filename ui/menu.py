@@ -88,6 +88,18 @@ class MainMenu(tk.Frame):
         )
         self.btn_weld.pack(fill="x", pady=10)
 
+        # Кнопка ПЛАЗМЕННАЯ РЕЗКА
+        self.btn_plasma = tk.Button(
+            self,
+            text="ПЛАЗМЕННАЯ РЕЗКА",
+            font=("Arial", 12, "bold"),
+            bg="#34495e",
+            fg="white",
+            height=2,
+            command=self.presenter.show_plasma_tab
+        )
+        self.btn_plasma.pack(fill="x", pady=10)
+
         # Кнопка ТОКАРНАЯ ОБРАБОТКА
         self.btn_turning = tk.Button(
             self, 

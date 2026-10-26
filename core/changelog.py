@@ -104,7 +104,10 @@ def load():
     if not path:
         return []
     try:
-        with open(path, encoding="utf-8") as f:
+        # utf-8-sig: файл правят в Блокноте, а он может сохранить его с BOM.
+        # С обычным "utf-8" невидимый символ BOM прилипал к первой строке, и
+        # если она начинала блок версии ("## ..."), эта версия терялась.
+        with open(path, encoding="utf-8-sig") as f:
             return parse(f.read())
     except Exception:
         return []
