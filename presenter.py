@@ -1,3 +1,4 @@
+import math
 import sys
 import threading
 import tkinter as tk
@@ -5,14 +6,16 @@ from tkinter import messagebox
 
 from PIL import Image, ImageTk
 
-from core import calc_log, changelog, data, updater
+from core import calc_log, changelog, data, dxf_cut, updater
 from core import calculations as calc
 from core.logger import log
+from ui import dnd
 from ui.menu import MainMenu
 from ui.tab_lathe import TabLathe
 from ui.tab_lathe_otp import TabLatheOtp
 from ui.tab_norms import TabNorms
 from ui.tab_plasma import TabPlasma
+from ui.tab_plasma_dxf import TabPlasmaDxf
 from ui.tab_weld import TabWeld
 from ui.whatsnew import WhatsNew
 
@@ -66,6 +69,7 @@ class AppPresenter:
     def start(self):
         """Запуск приложения"""
         self.show_main_menu()
+        self._enable_file_drop()
         self._check_updates_in_background()
         # Список изменений показываем с задержкой, чтобы главное окно успело
         # отрисоваться и окно "Что нового" встало по его центру
@@ -171,6 +175,101 @@ class AppPresenter:
         self.view.clear_screen()
         self.current_screen = TabPlasma(self.view.container, self)
         self.current_screen.pack(fill="both", expand=True)
+
+    def show_plasma_dxf(self):
+        """Переход к разбору DXF для плазменной резки"""
+        self.view.clear_screen()
+        self.current_screen = TabPlasmaDxf(self.view.container, self)
+        self.current_screen.pack(fill="both", expand=True)
+
+    # --- DXF ДЛЯ ПЛАЗМЫ ---
+
+    def _enable_file_drop(self):
+        """Файлы можно бросать в окно программы с любого экрана."""
+        try:
+            if not dnd.enable_file_drop(self.view, self.handle_dropped_files):
+                log.warning("Перетаскивание файлов в окно не включилось")
+        except Exception as e:
+            # Без перетаскивания программа работает: файл можно выбрать кнопкой
+            log.warning(f"Перетаскивание файлов недоступно: {e}")
+
+    def handle_dropped_files(self, paths):
+        """Файлы, брошенные в окно. Берем первый DXF и открываем его разбор
+        (экран переключается сам, с какого бы экрана файл ни бросили)."""
+        dxf = [p for p in paths if p.lower().endswith(".dxf")]
+        if not dxf:
+            self.view.show_error("Программа принимает только DXF-файлы.\n"
+                                 "Перетащите чертеж детали в формате .dxf.")
+            return
+        if not isinstance(self.current_screen, TabPlasmaDxf):
+            self.show_plasma_dxf()
+        note = (f"Брошено файлов: {len(paths)}. Разобран первый DXF.\n"
+                if len(paths) > 1 else "")
+        self.handle_dxf_file(dxf[0], note)
+
+    def handle_dxf_file(self, path, note=""):
+        """Разбирает DXF и показывает результат на экране TabPlasmaDxf."""
+        screen = self.current_screen
+        S = screen.get_thickness()
+        self.view.config(cursor="watch")
+        self.view.update_idletasks()
+        try:
+            r = dxf_cut.analyse(path, S)
+        except dxf_cut.DxfError as e:
+            screen.current_path = None
+            screen.clear_part()
+            screen.show_results(f"{note}ОШИБКА: {e}")
+            return
+        except Exception as e:
+            log.exception(f"Сбой разбора DXF {path}")
+            screen.current_path = None
+            screen.clear_part()
+            screen.show_results(f"{note}ОШИБКА: не удалось разобрать файл.\n{e}")
+            return
+        finally:
+            self.view.config(cursor="")
+
+        text = note + self._format_dxf(r)
+        screen.show_results(text)
+        screen.show_part(path, r)
+        calc_log.log_calc("ПЛАЗМА", f"Деталь из DXF: {r['file']}",
+                          {"файл": r["file"], "S": S}, text)
+
+    @staticmethod
+    def _format_dxf(r):
+        line = "-" * 44
+        rows = [
+            f"Файл: {r['file']}",
+            line,
+            f"Длина реза:       {r['cut_len']:.1f} мм ({r['cut_len'] / 1000:.3f} м)",
+            f"Врезок:           {r['pierces']}",
+        ]
+        outer_len = sum(c["len"] for c in r["outers"])
+        n_out = len(r["outers"])
+        rows.append(f"  наружный контур{' × ' + str(n_out) if n_out > 1 else ''}: {outer_len:.1f} мм")
+        for d, n in r["round_holes"].items():
+            rows.append(f"  отверстия Ø{d:g} × {n} шт: {math.pi * d * n:.1f} мм")
+        if r["other_holes"]:
+            rows.append(f"  фигурные вырезы × {len(r['other_holes'])} шт: "
+                        f"{sum(c['len'] for c in r['other_holes']):.1f} мм")
+        if r["opened"]:
+            rows.append(f"  незамкнутые участки × {len(r['opened'])} шт: "
+                        f"{sum(o['len'] for o in r['opened']):.1f} мм")
+        rows += [
+            f"Габарит детали:   {r['size'][0]:.1f} × {r['size'][1]:.1f} мм",
+            f"Площадь детали:   {r['area'] / 1e6:.4f} м²",
+        ]
+        if r["mass"] is not None:
+            rows.append(f"Масса (S={r['thickness']:g} мм): {r['mass']:.2f} кг")
+        else:
+            rows.append("Масса:            введите толщину листа S")
+        rows.append(line)
+        for w in r["warnings"]:
+            rows.append(f"ВНИМАНИЕ: {w}")
+        if r["skipped"]:
+            rows.append("Не учтено: " + ", ".join(f"{k} — {v}" for k, v in r["skipped"].items()))
+        rows.append("Время резки появится после ввода норм плазмы.")
+        return "\n".join(rows)
 
     def show_lathe_menu(self):
         """Открывает список изделий для токарки"""

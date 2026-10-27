@@ -7,6 +7,13 @@ from PyInstaller.utils.hooks import collect_submodules
 # заодно для надежности (он импортируется статически, но пусть будет).
 hiddenimports = collect_submodules('turningotp') + collect_submodules('turning')
 
+# Библиотека чтения DXF (ezdxf) в своих необязательных частях — просмотр
+# чертежей в окне, экспорт — ссылается на Qt, matplotlib и scipy. Если они
+# установлены на компьютере сборки, PyInstaller кладет их в exe, и тот
+# раздувается с 32 до 123 МБ. Программе они не нужны: исключаем.
+EXCLUDES = ['PySide6', 'PySide2', 'PyQt5', 'PyQt6', 'scipy', 'matplotlib',
+            'pandas', 'IPython', 'ezdxf.addons']
+
 a = Analysis(
     ['main.py'],
     pathex=[],
@@ -18,7 +25,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=EXCLUDES,
     noarchive=False,
     optimize=0,
 )

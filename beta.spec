@@ -13,6 +13,11 @@ from PyInstaller.utils.hooks import collect_submodules
 # заодно для надежности (он импортируется статически, но пусть будет).
 hiddenimports = collect_submodules('turningotp') + collect_submodules('turning')
 
+# Те же исключения, что в main.spec: необязательные части ezdxf тянут Qt,
+# matplotlib и scipy и раздувают exe с 32 до 123 МБ.
+EXCLUDES = ['PySide6', 'PySide2', 'PyQt5', 'PyQt6', 'scipy', 'matplotlib',
+            'pandas', 'IPython', 'ezdxf.addons']
+
 a = Analysis(
     ['main.py'],
     pathex=[],
@@ -25,7 +30,7 @@ a = Analysis(
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
-    excludes=[],
+    excludes=EXCLUDES,
     noarchive=False,
     optimize=0,
 )

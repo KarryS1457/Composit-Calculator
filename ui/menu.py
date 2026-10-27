@@ -98,7 +98,9 @@ class MainMenu(tk.Frame):
             height=2,
             command=self.presenter.show_plasma_tab
         )
-        self.btn_plasma.pack(fill="x", pady=10)
+        self.btn_plasma.pack(fill="x", pady=(10, 0))
+        tk.Label(self, text="DXF-файл детали можно просто перетащить в окно программы",
+                 font=("Arial", 8), fg="#7f8c8d").pack(pady=(2, 10))
 
         # Кнопка ТОКАРНАЯ ОБРАБОТКА
         self.btn_turning = tk.Button(

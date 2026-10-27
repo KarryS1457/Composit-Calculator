@@ -14,6 +14,10 @@ class TabPlasma(tk.Frame):
                   fg="#7f8c8d", relief="flat",
                   command=self.presenter.show_main_menu).pack(anchor="w", pady=(0, 20))
 
+        tk.Button(self, text="ДЕТАЛЬ ПРОИЗВОЛЬНОЙ ФОРМЫ ИЗ DXF-ФАЙЛА →",
+                  bg="#34495e", fg="white", font=("Arial", 10, "bold"),
+                  command=self.presenter.show_plasma_dxf).pack(fill="x", pady=(0, 15), ipady=4)
+
         self.add_label("ПЛАЗМЕННАЯ РЕЗКА: ДЛИНА КОНТУРА", bold=True)
 
         self.add_label("\nКольцо (фланец):", bold=True)
