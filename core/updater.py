@@ -63,7 +63,7 @@ IS_BETA = _is_beta_build()
 # Поэтому 1.2.x раздается обычным порядком, через version.json: версия 1.2.2
 # выложена в сетевую папку 01.09.2026. Бета-сборка (beta.spec) остается
 # отдельным каналом для проверки правок до выпуска.
-VERSION = "1.2.5-beta1" if IS_BETA else "1.2.5"
+VERSION = "1.2.6-beta1" if IS_BETA else "1.2.6"
 UPDATE_DIR = r"\\storage\ФАЙЛООБМЕННИК\Сасин\updates"
 VERSION_FILE = "version.json"
 

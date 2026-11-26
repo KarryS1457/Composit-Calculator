@@ -102,6 +102,18 @@ class MainMenu(tk.Frame):
         tk.Label(self, text="DXF-файл детали можно просто перетащить в окно программы",
                  font=("Arial", 8), fg="#7f8c8d").pack(pady=(2, 10))
 
+        # Кнопка АНАЛИЗ КОНТУРОВ DXF (бывшая программа dxf_analyser.exe)
+        self.btn_contour = tk.Button(
+            self,
+            text="АНАЛИЗ КОНТУРОВ DXF",
+            font=("Arial", 12, "bold"),
+            bg="#34495e",
+            fg="white",
+            height=2,
+            command=self.presenter.show_dxf_contour_tab
+        )
+        self.btn_contour.pack(fill="x", pady=10)
+
         # Кнопка ТОКАРНАЯ ОБРАБОТКА
         self.btn_turning = tk.Button(
             self, 

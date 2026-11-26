@@ -6,11 +6,12 @@ from tkinter import messagebox
 
 from PIL import Image, ImageTk
 
-from core import calc_log, changelog, data, dxf_cut, updater
+from core import calc_log, changelog, data, dxf_contour, dxf_cut, updater
 from core import calculations as calc
 from core.logger import log
 from ui import dnd
 from ui.menu import MainMenu
+from ui.tab_dxf_contour import TabDxfContour
 from ui.tab_lathe import TabLathe
 from ui.tab_lathe_otp import TabLatheOtp
 from ui.tab_norms import TabNorms
@@ -182,6 +183,12 @@ class AppPresenter:
         self.current_screen = TabPlasmaDxf(self.view.container, self)
         self.current_screen.pack(fill="both", expand=True)
 
+    def show_dxf_contour_tab(self):
+        """Переход к анализу контуров DXF (общая длина линий)"""
+        self.view.clear_screen()
+        self.current_screen = TabDxfContour(self.view.container, self)
+        self.current_screen.pack(fill="both", expand=True)
+
     # --- DXF ДЛЯ ПЛАЗМЫ ---
 
     def _enable_file_drop(self):
@@ -195,17 +202,77 @@ class AppPresenter:
 
     def handle_dropped_files(self, paths):
         """Файлы, брошенные в окно. Берем первый DXF и открываем его разбор
-        (экран переключается сам, с какого бы экрана файл ни бросили)."""
+        (экран переключается сам, с какого бы экрана файл ни бросили).
+        На экране анализа контуров файл разбирается там же, на остальных —
+        открывается разбор для плазмы."""
         dxf = [p for p in paths if p.lower().endswith(".dxf")]
         if not dxf:
             self.view.show_error("Программа принимает только DXF-файлы.\n"
                                  "Перетащите чертеж детали в формате .dxf.")
             return
-        if not isinstance(self.current_screen, TabPlasmaDxf):
-            self.show_plasma_dxf()
         note = (f"Брошено файлов: {len(paths)}. Разобран первый DXF.\n"
                 if len(paths) > 1 else "")
+        if isinstance(self.current_screen, TabDxfContour):
+            self.handle_contour_file(dxf[0], note, reset_layer=True)
+            return
+        if not isinstance(self.current_screen, TabPlasmaDxf):
+            self.show_plasma_dxf()
         self.handle_dxf_file(dxf[0], note)
+
+    # --- АНАЛИЗ КОНТУРОВ DXF ---
+
+    def handle_contour_file(self, path, note="", reset_layer=False):
+        """Считает общую длину линий DXF на экране TabDxfContour.
+        reset_layer — новый файл: считать по всем слоям, а не по слою,
+        выбранному для прошлого файла."""
+        screen = self.current_screen
+        if reset_layer:
+            screen.reset_layer()
+        layer = screen.get_layer()
+        self.view.config(cursor="watch")
+        self.view.update_idletasks()
+        try:
+            r = dxf_contour.analyse(path, layer)
+        except dxf_contour.DxfError as e:
+            screen.clear_file()
+            screen.show_results(f"{note}Ошибка загрузки:\n{e}", error=True)
+            return
+        except Exception as e:
+            log.exception(f"Сбой анализа контуров DXF {path}")
+            screen.clear_file()
+            screen.show_results(f"{note}Ошибка загрузки:\nне удалось разобрать файл.\n{e}",
+                                error=True)
+            return
+        finally:
+            self.view.config(cursor="")
+
+        text = note + self._format_contour(r)
+        screen.show_file(path, r)
+        screen.show_results(text)
+        calc_log.log_calc("КОНТУРЫ DXF", f"Анализ контуров: {r['file']}",
+                          {"файл": r["file"], "слой": r["layer"] or "все"}, text)
+
+    @staticmethod
+    def _format_contour(r):
+        line = "─" * 36
+        rows = [f"Файл: {r['file']}"]
+        if r["layer"]:
+            rows.append(f"Слой: {r['layer']}")
+        rows += [
+            line,
+            f"Длина контура: {r['total']:.2f} мм",
+            f"В метрах:      {r['total'] / 1000:.3f} м",
+            line,
+        ]
+        for name, (count, length) in r["by_type"].items():
+            rows.append(f"  {name} × {count} шт: {length:.2f} мм")
+        if not r["layer"] and len(r["by_layer"]) > 1:
+            rows.append("По слоям:")
+            for lay, length in r["by_layer"].items():
+                rows.append(f"  {lay}: {length:.2f} мм")
+        for w in r["warnings"]:
+            rows.append(f"ВНИМАНИЕ: {w}")
+        return "\n".join(rows)
 
     def handle_dxf_file(self, path, note=""):
         """Разбирает DXF и показывает результат на экране TabPlasmaDxf."""
